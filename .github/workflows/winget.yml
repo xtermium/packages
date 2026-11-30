@@ -39,6 +39,9 @@ jobs:
             echo "$v is in winget-pkgs"
           elif [ "$(gh pr list -R microsoft/winget-pkgs --state open --search "Xtermium.Xtermium $v in:title" --json number --jq length)" != 0 ]; then
             echo "$v has an open pull request"
+          elif ! gh api repos/microsoft/winget-pkgs/contents/manifests/x/Xtermium/Xtermium --silent 2>/dev/null; then
+            # `wingetcreate update` needs the package to exist: nothing to do until the first submission merges
+            echo "Xtermium.Xtermium isn't in winget-pkgs yet"
           elif ! jq -e --arg n "xtermium_${v}_x64_en-US.msi" '.assets[] | select(.name == $n)' <<<"$rel" > /dev/null; then
             echo "$v has no MSI yet"
           else
