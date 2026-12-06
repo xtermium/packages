@@ -16,8 +16,8 @@
     <docsUrl>https://github.com/xtermium/xtermium/wiki</docsUrl>
     <bugTrackerUrl>https://github.com/xtermium/xtermium/issues</bugTrackerUrl>
     <tags>terminal ssh sftp rdp session-manager foss cross-platform</tags>
-    <summary>Cross-platform terminal and session manager with web/file browsers and AI.</summary>
-    <description><![CDATA[Cross-platform terminal and session manager with web/file browsers and AI. Every connection you have, in one window. Written in Rust and Svelte.
+    <summary>Terminal and session manager for humans and agents.</summary>
+    <description><![CDATA[Terminal and session manager for humans and agents. Every connection you have, in one window. Written in Rust and Svelte.
 
 This package runs the release's MSI installer (64-bit, for all users).
 
