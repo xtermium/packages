@@ -1,0 +1,27 @@
+# By hand: installs xtermium from the Chocolatey Community Repository on a clean Windows machine,
+# as the website and the wiki say to, runs its command line, and uninstalls it again.
+name: test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  choco:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - run: choco install xtermium -y --no-progress; exit $LASTEXITCODE
+      - run: |
+          choco list xtermium
+          $exe = "$env:ProgramFiles\xtermium\xtermium.exe"
+          (Get-Item $exe).VersionInfo | Format-List FileVersion, ProductVersion
+          & $exe help | Select-Object -First 3
+      - run: |
+          choco uninstall xtermium -y
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (Test-Path "$env:ProgramFiles\xtermium\xtermium.exe") { throw "still there after the uninstall" }
