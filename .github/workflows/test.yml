@@ -20,10 +20,9 @@ jobs:
           choco list xtermium
           $exe = "$env:ProgramFiles\xtermium\xtermium.exe"
           (Get-Item $exe).VersionInfo | Format-List FileVersion, ProductVersion
-          $help = & $exe help | Out-String
-          if ($help -notmatch 'xtermium command line|Drive the running xtermium') { throw "no help: $help" }
-          $help.Split("`n")[0..2]
-          exit 0
+          # A window app that prints to the console itself: PowerShell can't catch the text.
+          $p = Start-Process $exe help -NoNewWindow -Wait -PassThru
+          if ($p.ExitCode) { throw "xtermium help ended with $($p.ExitCode)" }
       - run: |
           choco uninstall xtermium -y
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
