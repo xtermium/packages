@@ -17,6 +17,7 @@ pkgbase = xtermium-nightly-bin
 	depends = libsoup3
 	depends = systemd-libs
 	depends = webkit2gtk-4.1
+	optdepends = openh264: H.264 video in remote desktops
 	provides = xtermium
 	conflicts = xtermium
 	options = !strip

@@ -14,6 +14,7 @@ license=('Apache-2.0')
 # libayatana-appindicator is loaded at run time for the tray icon (Settings > Keep running).
 depends=('cairo' 'dbus' 'gdk-pixbuf2' 'glib2' 'glibc' 'gtk3' 'libgcc' 'hicolor-icon-theme'
          'libayatana-appindicator' 'libsoup3' 'systemd-libs' 'webkit2gtk-4.1')
+optdepends=('openh264: H.264 video in remote desktops')
 provides=("$_pkgname")
 conflicts=("$_pkgname")
 options=('!strip' '!debug')
