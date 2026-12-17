@@ -1,0 +1,4 @@
+Types: deb
+URIs: https://packages.xtermium.com/deb/
+Suites: ./
+Signed-By: /usr/share/keyrings/xtermium.asc
