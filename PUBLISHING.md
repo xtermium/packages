@@ -14,6 +14,7 @@ Every workflow takes the new version from the GitHub API (`releases/latest`, or 
 | winget (Windows) | `Xtermium.Xtermium`, MSI, machine scope | none (see below) | packages `winget.yml`, hourly: wingetcreate opens a pull request to microsoft/winget-pkgs per release | `winget validate` succeeded; not installed |
 | Chocolatey (Windows) | `xtermium`, downloads the MSI with its checksum | none (see below) | packages `choco.yml`, hourly: packs and pushes each release | `choco pack` in `chocolatey/choco`; not installed |
 | Scoop (exists) | `xtermium` | `xtermium-nightly` | Excavator, hourly | in use |
+| apt and dnf (Debian, Ubuntu, Fedora, openSUSE…) | `xtermium`, the release's .deb and .rpm as they are | `xtermium-nightly`, the nightly's renamed and versioned per build | packages `repo.yml`, hourly: rebuilds, signs and uploads https://packages.xtermium.com (R2) | `repo/try.sh` installs, swaps to the nightly and back, runs `xtermium help`, in Debian, Ubuntu 24.04, Fedora and Tumbleweed containers, locally against a test key and after every publish |
 
 ## Homebrew: once
 
@@ -61,6 +62,32 @@ Then: within the hour of each release, `choco.yml` points the package at the new
 ### Nightly on Chocolatey: not offered
 
 Chocolatey wants a pre-release as a version of the same package, not a package of its own: `xtermium-nightly` breaks rule CPMR0024 ("Prerelease information shouldn't be included as part of Package Id"), and the package guide says the beta and the release "have the SAME package id, just different versions". So a nightly would be `xtermium 0.9.1-nightly202611100353`, installed with `--pre`. But every version of a community package is moderated by a person unless the package is trusted, the test install happens after the push, and the nightly's file changes at the same URL each night, so its checksum is often wrong before a moderator gets to it; embedding the MSI instead means a 21 MB binary through moderation each night. Revisit once the package has trusted status (vendor packages with a clean history can get it, and then skip human review): then a weekly pre-release with the MSI embedded would be reasonable. Until then, Scoop's `xtermium-nightly`.
+
+## apt and dnf repository: once
+
+One repository for both systems, `https://packages.xtermium.com`: an R2 bucket (`xtermium-packages`) behind a custom domain on the xtermium.com zone. `deb/` is a flat apt repository, `rpm/` a dnf one (zypper reads it too), and beside them `xtermium.asc` (the key), `xtermium.sources` and `xtermium.repo`, which the instructions put in place. The app recognises an install from it by those two files and gives the system's own upgrade command (app `src/updater.rs`).
+
+1. A GPG key only for this, made offline: `gpg --quick-generate-key "xtermium packages <packages@xtermium.com>" rsa4096 sign never` (RSA so old systems read it; no expiry, because an expired repository key breaks every install until each fetches a new one). Its public half is `repo/xtermium.asc`, fingerprint `FFF7 7619 E13F CF89 CE73  D163 A4D5 033C 183A 8F39`; `repo/gpg.sh` refuses any other. Secrets **`REPO_GPG_KEY`** (`gpg --armor --export-secret-keys`) and **`REPO_GPG_PASSPHRASE`**. Keep the key folder (it has the revocation certificate) offline. Mail to packages@xtermium.com is forwarded to the owner (Cloudflare Email Routing).
+2. R2 › Manage API tokens: "Object Read & Write" on `xtermium-packages` only. Secrets **`R2_ACCESS_KEY_ID`** and **`R2_SECRET_ACCESS_KEY`**; variable **`R2_ENDPOINT`** (`https://<account id>.r2.cloudflarestorage.com`).
+3. Actions › repo › Run workflow.
+
+Then: within the hour of a release or a nightly build, `repo.yml` fetches the four files (each checked against GitHub's digest), builds both repositories in Debian and Fedora containers, uploads new packages before the indexes that name them and deletes the old ones after, commits `repo/published`, and installs from the live repository on four systems. Indexes are sent with `Cache-Control: no-cache`, packages (a name per version) as immutable. Only the latest of each package is kept, so there is no downgrade from the repository.
+
+The nightly's .deb and .rpm are named `xtermium` with the last release's version, like the release's. Here they become `xtermium-nightly` (as on the AUR and in Scoop), version `<release>+nightly.<build time>` (.deb) or release `<build time>` (.rpm), conflicting with `xtermium`, so the two sit in one repository and each night's build is an upgrade. A .deb or .rpm downloaded from GitHub adds no repository; the instructions do.
+
+Install, as the wiki says:
+
+```sh
+# Debian, Ubuntu
+sudo curl -fsSLo /usr/share/keyrings/xtermium.asc https://packages.xtermium.com/xtermium.asc
+sudo curl -fsSLo /etc/apt/sources.list.d/xtermium.sources https://packages.xtermium.com/xtermium.sources
+sudo apt update && sudo apt install xtermium          # or xtermium-nightly
+# Fedora, RHEL
+sudo curl -fsSLo /etc/yum.repos.d/xtermium.repo https://packages.xtermium.com/xtermium.repo
+sudo dnf install xtermium                             # or xtermium-nightly
+# openSUSE
+sudo zypper addrepo https://packages.xtermium.com/xtermium.repo && sudo zypper install xtermium
+```
 
 ## Sources
 

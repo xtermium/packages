@@ -1,0 +1,143 @@
+# Every hour: when the latest release or the nightly build has changed, rebuilds the apt and dnf repository
+# at https://packages.xtermium.com from their .deb and .rpm (repo/*.sh), signed with the repository key,
+# uploads it to the R2 bucket xtermium-packages, records what it published in repo/published and installs
+# from it on Debian, Ubuntu, Fedora and openSUSE. Needs the secrets REPO_GPG_KEY and REPO_GPG_PASSPHRASE
+# (the key whose public half is repo/xtermium.asc), R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY (an R2 token
+# that may write to that bucket only), and the variable R2_ENDPOINT.
+name: repo
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '50 * * * *'
+
+concurrency:
+  group: repo
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.plan.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: plan
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          s=0; repo/fetch.sh versions dl || s=$?
+          if [ "$s" = 0 ] && cmp -s dl/versions repo/published; then echo changed=false >> "$GITHUB_OUTPUT"; exit 0; fi
+          [ "$s" = 0 ] && { repo/fetch.sh files dl || s=$?; }
+          if [ "$s" = 3 ]; then echo '::notice::GitHub is still publishing a build: next hour.'; echo changed=false >> "$GITHUB_OUTPUT"; exit 0; fi
+          [ "$s" = 0 ] || exit "$s"
+          echo changed=true >> "$GITHUB_OUTPUT"
+      - if: steps.plan.outputs.changed == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: dl
+          path: dl
+          retention-days: 1
+
+  deb:
+    needs: plan
+    if: needs.plan.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    container: debian:stable
+    steps:
+      - run: apt-get -qq update && apt-get -qq install -y apt-utils gnupg > /dev/null
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v8
+        with:
+          name: dl
+          path: dl
+      - env:
+          REPO_GPG_KEY: ${{ secrets.REPO_GPG_KEY }}
+          REPO_GPG_PASSPHRASE: ${{ secrets.REPO_GPG_PASSPHRASE }}
+        run: repo/gpg.sh && repo/deb.sh dl site
+      - uses: actions/upload-artifact@v7
+        with:
+          name: deb
+          path: site
+          retention-days: 1
+
+  rpm:
+    needs: plan
+    if: needs.plan.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    steps:
+      - run: dnf -q install -y rpmrebuild rpm-build rpm-sign createrepo_c gnupg2
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v8
+        with:
+          name: dl
+          path: dl
+      - env:
+          REPO_GPG_KEY: ${{ secrets.REPO_GPG_KEY }}
+          REPO_GPG_PASSPHRASE: ${{ secrets.REPO_GPG_PASSPHRASE }}
+        run: repo/gpg.sh && repo/rpm.sh dl site
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rpm
+          path: site
+          retention-days: 1
+
+  publish:
+    needs: [deb, rpm]
+    runs-on: ubuntu-latest
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+      AWS_ENDPOINT_URL: ${{ vars.R2_ENDPOINT }}
+      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v8
+        with:
+          name: deb
+          path: site
+      - uses: actions/download-artifact@v8
+        with:
+          name: rpm
+          path: site
+      - uses: actions/download-artifact@v8
+        with:
+          name: dl
+          path: dl
+      - name: Upload
+        run: |
+          cp repo/xtermium.asc repo/xtermium.sources repo/xtermium.repo site/
+          b=s3://xtermium-packages
+          # New packages first, then the indexes naming them, then whatever no index names any more, so
+          # someone updating meanwhile never gets an index whose packages aren't there.
+          aws s3 sync site "$b" --only-show-errors --exclude '*' --include '*.deb' --include '*.rpm' --cache-control 'public, max-age=31536000, immutable'
+          aws s3 sync site "$b" --only-show-errors --exclude '*.deb' --exclude '*.rpm' --cache-control 'no-cache'
+          aws s3 sync site "$b" --only-show-errors --delete
+      - name: Record
+        run: |
+          cp dl/versions repo/published
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add repo/published
+          git diff --cached --quiet || { git commit -m "repo: xtermium $(sed -n 's/^release=//p' repo/published), nightly $(sed -n 's/^nightly=//p' repo/published)" && git pull -q --rebase && git push -q; }
+
+  try:
+    needs: publish
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['debian:stable', 'ubuntu:24.04', 'fedora:latest', 'opensuse/tumbleweed']
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: repo/try.sh
+          sparse-checkout-cone-mode: false
+      - run: sh repo/try.sh
