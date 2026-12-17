@@ -1,5 +1,5 @@
-# Every hour: when the latest release or the nightly build has changed, rebuilds the apt and dnf repository
-# at https://packages.xtermium.com from their .deb and .rpm (repo/*.sh), signed with the repository key,
+# Every hour: when the latest release or the nightly build has changed, adds them to the apt and dnf repository at
+# https://packages.xtermium.com (the newest 3 of each package stay; repo/*.sh), signed with the repository key,
 # uploads it to the R2 bucket xtermium-packages, records what it published in repo/published and installs
 # from it on Debian, Ubuntu, Fedora and openSUSE. Needs the secrets REPO_GPG_KEY and REPO_GPG_PASSPHRASE
 # (the key whose public half is repo/xtermium.asc), R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY (an R2 token
@@ -48,7 +48,7 @@ jobs:
     runs-on: ubuntu-latest
     container: debian:stable
     steps:
-      - run: apt-get -qq update && apt-get -qq install -y apt-utils gnupg > /dev/null
+      - run: apt-get -qq update && apt-get -qq install -y apt-utils gnupg curl ca-certificates > /dev/null
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v8
         with:
@@ -116,7 +116,7 @@ jobs:
           b=s3://xtermium-packages
           # New packages first, then the indexes naming them, then whatever no index names any more, so
           # someone updating meanwhile never gets an index whose packages aren't there.
-          aws s3 sync site "$b" --only-show-errors --exclude '*' --include '*.deb' --include '*.rpm' --cache-control 'public, max-age=31536000, immutable'
+          aws s3 sync site "$b" --only-show-errors --exclude '*' --include '*.deb' --include '*.rpm' --size-only --cache-control 'public, max-age=31536000, immutable'
           aws s3 sync site "$b" --only-show-errors --exclude '*.deb' --exclude '*.rpm' --cache-control 'no-cache'
           aws s3 sync site "$b" --only-show-errors --delete --size-only
       - name: Record
