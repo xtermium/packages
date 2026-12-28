@@ -177,13 +177,16 @@ jobs:
         with:
           name: dl
           path: dl
+      # The build runs the recipe's sources, other people's code: it has no key. The next step signs.
       - id: build
+        run: |
+          repo/flatpak.sh dl site
+          if [ -d site/flatpak ]; then echo built=true >> "$GITHUB_OUTPUT"; else echo built=false >> "$GITHUB_OUTPUT"; fi
+      - if: steps.build.outputs.built == 'true'
         env:
           REPO_GPG_KEY: ${{ secrets.REPO_GPG_KEY }}
           REPO_GPG_PASSPHRASE: ${{ secrets.REPO_GPG_PASSPHRASE }}
-        run: |
-          repo/gpg.sh && repo/flatpak.sh dl site
-          if [ -d site/flatpak ]; then echo built=true >> "$GITHUB_OUTPUT"; else echo built=false >> "$GITHUB_OUTPUT"; fi
+        run: repo/gpg.sh && repo/flatpak-sign.sh site
       - if: steps.build.outputs.built == 'true'
         uses: actions/upload-artifact@v7
         with:
@@ -222,7 +225,7 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add repo/published-flatpak
-          git diff --cached --quiet || { git commit -m "flatpak: xtermium $(sed -n 's/^release=//p' repo/published-flatpak), nightly $(sed -n 's/^nightly=//p' repo/published-flatpak)" && git pull -q --rebase && git push -q; }
+          git diff --cached --quiet || { git commit -m "flatpak: xtermium $(sed -n 's/^release=//p' repo/published-flatpak), nightly $(sed -n 's/^nightly=//p' repo/published-flatpak)" && for i in 1 2 3; do git pull -q --rebase && git push -q && break; sleep $((i * 5)); done; }
 
   try-flatpak:
     needs: [flatpak, flatpak-publish]
