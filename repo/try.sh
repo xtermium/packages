@@ -1,11 +1,11 @@
 #!/bin/sh
 # Installs xtermium from the repository as the wiki says to, then switches to xtermium-nightly and back, and
-# checks each runs (`help` isn't a command: it prints the usage and ends with 2). Run as root in a Debian,
+# checks each runs (`help` isn't a command: it prints the usage and ends with 2, or 0 in builds since 2026-12-26). Run as root in a Debian,
 # Ubuntu, Fedora or openSUSE container. REPO (default https://packages.xtermium.com) points it elsewhere.
 set -eu
 export DEBIAN_FRONTEND=noninteractive
 R=${REPO:-https://packages.xtermium.com}
-runs() { set +e; xtermium help > /dev/null 2>&1; e=$?; set -e; [ "$e" = 2 ] || { echo "xtermium help ended with $e"; exit 1; }; echo "$1 runs"; }
+runs() { set +e; xtermium help > /dev/null 2>&1; e=$?; set -e; [ "$e" = 0 ] || [ "$e" = 2 ] || { echo "xtermium help ended with $e"; exit 1; }; echo "$1 runs"; }
 if command -v apt-get > /dev/null; then
   apt-get -qq update && apt-get -qq install -y curl ca-certificates > /dev/null
   curl -fsSLo /usr/share/keyrings/xtermium.asc "$R/xtermium.asc"

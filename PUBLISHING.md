@@ -15,6 +15,7 @@ Every workflow takes the new version from the GitHub API (`releases/latest`, or 
 | Chocolatey (Windows) | `xtermium`, downloads the MSI with its checksum | none (see below) | packages `choco.yml`, hourly: packs and pushes each release | `choco pack` in `chocolatey/choco`; not installed |
 | Scoop (exists) | `xtermium` | `xtermium-nightly` | Excavator, hourly | in use |
 | apt and dnf (Debian, Ubuntu, Fedora, openSUSE…) | `xtermium`, the release's .deb and .rpm as they are | `xtermium-nightly`, the nightly's renamed and versioned per build | packages `repo.yml`, hourly: adds the new build to https://packages.xtermium.com (R2), signs, uploads, keeps the newest 3 of each | `repo/try.sh` installs, swaps to the nightly and back, runs `xtermium help`, in Debian, Ubuntu 24.04, Fedora and Tumbleweed containers, locally against a test key and after every publish |
+| Flatpak (any Linux) | `com.xtermium.XTermium` branch `stable`, the release's .deb repackaged | branch `nightly`, the nightly's .deb | packages `repo.yml`, hourly: adds the new build to https://packages.xtermium.com/flatpak (R2, `flatpak/` prefix), signs, uploads, keeps the newest 3 commits of each branch; only for builds that know the Flatpak (see below) | `repo/flatpak.sh` built both branches in a privileged Debian container (throwaway key, the real nightly and release .deb, check overridden), a later run added a commit, pruned to the newest 2 (`KEEP=2`) and skipped the branch already published; a clean container installed from the `.flatpakref` (Flathub came with it), updated, ran `help`; the upload ran against a local S3 (moto), and a deb/rpm publish after it left `flatpak/` alone; `repo/flatpak-try.sh` repeats the install after every publish; the tray's `libayatana-appindicator`, a bundled tray and the permissions were never run with a desktop session |
 
 ## Homebrew: once
 
@@ -89,6 +90,37 @@ sudo dnf install xtermium                             # or xtermium-nightly
 sudo zypper addrepo https://packages.xtermium.com/xtermium.repo && sudo zypper install xtermium
 ```
 
+## Flatpak repository: once
+
+An OSTree repository under `https://packages.xtermium.com/flatpak/` (the same R2 bucket, key and secrets as apt and dnf; nothing new to set up), with the Flatpak of xtermium (`com.xtermium.XTermium`) on two branches: `stable` from the latest release's .deb and `nightly` from the nightly's. Flathub is not involved, except that the runtime (`org.gnome.Platform//51`) comes from it. At the bucket's root sit `xtermium.flatpakrepo` (the remote), `xtermium.flatpakref` and `xtermium-nightly.flatpakref` (one app each; both name Flathub as `RuntimeRepo`, so installing one adds Flathub when the computer lacks it). They carry the public key as a base64 line; `repo/flatpak.sh` refuses to run when it differs from `repo/xtermium.asc`.
+
+The recipe is `repo/flatpak/com.xtermium.XTermium.yml` (the permissions, each with its reason, the MetaInfo and desktop file beside it); the tray's `libayatana-appindicator` comes from flathub/shared-modules, a submodule at a pinned commit (`git submodule update --remote repo/flatpak/shared-modules` to move it). `repo/flatpak.sh` does the rest, in a privileged Debian container (flatpak-builder needs bubblewrap):
+
+1. Pulls what the repository holds now (`ostree pull --mirror`, from a remote that holds the key of `repo/xtermium.asc` and verifies every commit, so nothing altered in the bucket gets under the new summary's signature), because a repository has to keep the older commits' objects to keep its history.
+2. Per branch, unless its head commit already says that version (its subject is `xtermium <version>`): unpacks the .deb, **checks the binary names the app id** and builds with flatpak-builder, **without a key**: the recipe's sources are other people's code (the `build` step has no secrets; `repo/flatpak-sign.sh` runs in the next step, after `repo/gpg.sh`). The nightly's version is `<release>+nightly.<build time>`, as in the apt repository.
+3. `repo/flatpak-sign.sh` signs the new commits (`flatpak build-sign`), then `flatpak build-update-repo` prunes to the newest 3 commits of each branch (`KEEP`), makes the static deltas (so an update downloads a difference), and signs the summary. It writes the `.flatpakrepo` with `DefaultBranch` set to `stable` once that ref exists and `nightly` before, so `flatpak install xtermium com.xtermium.XTermium` never asks for a branch that isn't there.
+
+**Trust.** The app runs the person's shell and agents on their computer (`--talk-name=org.freedesktop.Flatpak`, `--filesystem=host`, `--device=all`), so the sandbox is no protection: whoever can write the nightly pre-release gets code signed with the repository key and run by every nightly Flatpak user on update. That is the same trust as the apt and dnf nightly. The only gate is the app-id check below; there is no pinned checksum or human approval for the nightly. The MetaInfo says programs run outside the sandbox.
+
+**A build that doesn't know the Flatpak is not published.** The app has to run its programs on the host (`flatpak-spawn --host`), stop its own updater and call itself as `flatpak run com.xtermium.XTermium`; a .deb from before that would give a Flatpak where the terminal only reaches the sandbox. What marks the support is the app id `com.xtermium.XTermium` in the binary (the app's own id is `com.xtermium.desktop`, so older builds don't have it). `repo/flatpak.sh` skips such a build with a notice (`FLATPAK_FORCE=1` overrides it, for tests) and the record counts it as handled. Until a release has it, `stable` doesn't exist and only `nightly` is offered; its `.flatpakref` is only uploaded once its branch exists.
+
+**Records and jobs.** `repo/published-flatpak` (same lines as `repo/published`) says what the Flatpak jobs have handled; the apt and dnf jobs keep `repo/published`. The `plan` job compares each against the latest versions, so the Flatpak's first run happens although `repo/published` didn't change, and an hour with nothing new does nothing. The jobs: `flatpak` builds (an artifact of the whole repository, about 100 MB), `flatpak-publish` uploads and records, `try-flatpak` installs from the live repository.
+
+**Upload order** (`repo/flatpak-upload.sh`), so someone reading while it runs always finds what the summary names: objects, deltas and summary parts first (named by their content: `immutable`), then the delta indexes, refs and `config`, then `summary`, `summary.sig`, `summary.idx`, `summary.idx.sig` last (`no-cache`), then the `.flatpakrepo` and `.flatpakref` files, and last what pruning removed. Mutable files are copied one by one: `aws s3 sync --size-only` would never replace a ref, whose size doesn't change. The apt and dnf syncs in `repo.yml` exclude `flatpak/*`, `*.flatpakrepo` and `*.flatpakref`: their `--delete` would remove all of it, and the Flatpak upload names only its own paths. There is a moment between `summary` and `summary.sig` where a client reading both fails to verify and tries again; R2 has no atomic multi-file write.
+
+Install, as the wiki says:
+
+```sh
+flatpak install https://packages.xtermium.com/xtermium.flatpakref           # or xtermium-nightly.flatpakref
+flatpak update com.xtermium.XTermium
+flatpak run com.xtermium.XTermium
+# or add the remote first
+flatpak remote-add --if-not-exists xtermium https://packages.xtermium.com/xtermium.flatpakrepo
+flatpak install xtermium com.xtermium.XTermium//nightly
+```
+
+Updates come from Flatpak, so the app's own updater is off in it (app `src/updater.rs`). RDP's H.264 decoder needs Flathub's `org.freedesktop.Platform.openh264//2.5.1`: the app declares it as an extension, but Flatpak looks for it only in the remote the app came from, so it is not fetched by itself (`flatpak install flathub org.freedesktop.Platform.openh264//2.5.1`; the wiki says so).
+
 ## Sources
 
 - winget-pkgs policy on vanity URLs: https://github.com/microsoft/winget-pkgs/blob/master/doc/Policies.md
@@ -98,5 +130,7 @@ sudo zypper addrepo https://packages.xtermium.com/xtermium.repo && sudo zypper i
 - Chocolatey CPMR0024: https://docs.chocolatey.org/en-us/community-repository/moderation/package-validator/rules/cpmr0024/
 - Chocolatey pre-releases share the id: https://docs.chocolatey.org/en-us/create/create-packages/
 - Chocolatey moderation: https://docs.chocolatey.org/en-us/community-repository/moderation/
+- Flatpak, hosting a repository: https://docs.flatpak.org/en/latest/hosting-a-repository.html
+- Tauri and Flatpak: https://v2.tauri.app/distribute/flatpak/
 - Homebrew 5.0.0 (Gatekeeper, `--no-quarantine`): https://brew.sh/2025/11/12/homebrew-5.0.0/
 - AUR host key fingerprints: https://aur.archlinux.org

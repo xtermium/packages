@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.xtermium.XTermium</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+  <name>xtermium</name>
+  <summary>Terminal and session manager for humans and agents</summary>
+  <developer id="com.xtermium">
+    <name>xtermium</name>
+  </developer>
+  <description>
+    <p>xtermium keeps your SSH, RDP, VNC, telnet, serial, website and BMC sessions in one sidebar and opens them side by side, in one window.</p>
+    <p>Everything on disk is encrypted with a key in your keyring. AI assistants and scripts can open sessions, run commands and read the output through the same tools you use, without seeing a password.</p>
+    <p>Programs you start in a local tab, such as your shell, claude, codex, docker and kubectl, run on your computer, outside the sandbox.</p>
+  </description>
+  <launchable type="desktop-id">com.xtermium.XTermium.desktop</launchable>
+  <url type="homepage">https://xtermium.com</url>
+  <url type="bugtracker">https://github.com/xtermium/xtermium/issues</url>
+  <url type="help">https://github.com/xtermium/xtermium/wiki</url>
+  <url type="vcs-browser">https://github.com/xtermium/xtermium</url>
+  <categories>
+    <category>System</category>
+    <category>TerminalEmulator</category>
+  </categories>
+  <provides>
+    <binary>xtermium</binary>
+  </provides>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Four panes in one window: a terminal over SSH, a web tab, a telnet session and a VNC desktop</caption>
+      <image type="source">https://xtermium.com/assets/shots/main.webp</image>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1"/>
+  <recommends>
+    <control>keyboard</control>
+    <control>pointing</control>
+    <internet>always</internet>
+  </recommends>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

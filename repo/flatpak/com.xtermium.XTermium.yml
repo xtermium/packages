@@ -1,0 +1,80 @@
+# The Flatpak of xtermium: repackages the project's own .deb (as aur/ does), so the sandbox runs the very
+# binaries the other packages ship. flatpak.sh unpacks the .deb into root/, fills the version into the MetaInfo
+# file and builds this with flatpak-builder; the result goes to https://packages.xtermium.com/flatpak, not Flathub.
+id: com.xtermium.XTermium
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: xtermium
+
+# The RDP helper decodes H.264 with the distribution's libopenh264 (rdp/src/h264.rs); the runtime has none.
+# The extension downloads Cisco's binary on install (as in Firefox's Flatpak) and its files sit in extra/.
+add-extensions:
+  org.freedesktop.Platform.openh264:
+    directory: lib/openh264
+    version: '2.5.1'
+    add-ld-path: extra
+    autodownload: true
+    autodelete: false
+
+finish-args:
+  # Window: Wayland, X11 when there is no Wayland.
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  # SSH, SFTP, RDP, VNC, telnet, tunnels, sync, Co-op, MCP over loopback.
+  - --share=network
+  # Serial ports (/dev/tty*), FIDO security keys for SSH (/dev/hidraw*) and the GPU (the webviews, the terminal's
+  # WebGL canvas) all sit under /dev; --device=dri alone would leave out the first two.
+  - --device=all
+  # Sound: RDP audio and microphone, the shader backgrounds' hits.
+  - --socket=pulseaudio
+  # The user's ssh-agent, for SSH logins.
+  - --socket=ssh-auth
+  # Local shells, agents (claude, codex...), docker, kubectl and the like run on the host through
+  # flatpak-spawn --host; this is the permission that command needs.
+  - --talk-name=org.freedesktop.Flatpak
+  # The file panel, the SSH keys in ~/.ssh and the folders sessions start in are the host's.
+  - --filesystem=host
+  # The secrets that keep the data key (keyring crate, Secret Service).
+  - --talk-name=org.freedesktop.secrets
+  # The tray icon (Settings > Keep running); tray-icon writes its icon under $XDG_RUNTIME_DIR/tray-icon,
+  # which the host's tray has to read.
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --filesystem=xdg-run/tray-icon:create
+  # Desktop notifications (new versions, dropped connections) go to the notification daemon directly.
+  - --talk-name=org.freedesktop.Notifications
+
+build-options:
+  # A repackaged .deb: its binaries are not rebuilt, stripped or split for debug info here.
+  strip: false
+  no-debuginfo: true
+
+modules:
+  # The tray icon loads libayatana-appindicator3 at run time (tray-icon's libappindicator-sys); the runtime has none.
+  - shared-modules/libayatana-appindicator/libayatana-appindicator-gtk3.json
+
+  - name: xtermium
+    buildsystem: simple
+    sources:
+      # The .deb's files, unpacked by flatpak.sh.
+      - type: dir
+        path: root
+      - type: file
+        path: com.xtermium.XTermium.metainfo.xml
+      - type: file
+        path: com.xtermium.XTermium.desktop
+    build-commands:
+      # Where the openh264 extension mounts.
+      - mkdir -p /app/lib/openh264
+      - install -Dm755 usr/bin/xtermium /app/bin/xtermium
+      - install -Dm755 usr/bin/xtermium-rdp /app/bin/xtermium-rdp
+      # Resources the binary finds next to itself (../lib/xtermium) and the licences.
+      - cp -r usr/lib/xtermium /app/lib/xtermium
+      - find /app/lib/xtermium -type f -exec chmod 644 {} +
+      - install -Dm644 com.xtermium.XTermium.desktop /app/share/applications/com.xtermium.XTermium.desktop
+      - install -Dm644 com.xtermium.XTermium.metainfo.xml /app/share/metainfo/com.xtermium.XTermium.metainfo.xml
+      # The .deb puts the 256 px icon in hicolor/256x256@2, which no icon theme reads.
+      - install -Dm644 usr/share/icons/hicolor/32x32/apps/xtermium.png /app/share/icons/hicolor/32x32/apps/com.xtermium.XTermium.png
+      - install -Dm644 usr/share/icons/hicolor/128x128/apps/xtermium.png /app/share/icons/hicolor/128x128/apps/com.xtermium.XTermium.png
+      - install -Dm644 usr/share/icons/hicolor/256x256@2/apps/xtermium.png /app/share/icons/hicolor/256x256/apps/com.xtermium.XTermium.png
