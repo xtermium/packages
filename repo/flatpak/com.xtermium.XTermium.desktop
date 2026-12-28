@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=xtermium
+GenericName=Terminal and session manager
+Comment=Terminal and session manager for humans and agents
+Exec=xtermium
+Icon=com.xtermium.XTermium
+Terminal=false
+StartupWMClass=xtermium
+Categories=System;TerminalEmulator;
+Keywords=terminal;ssh;sftp;rdp;vnc;telnet;serial;session;

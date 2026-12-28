@@ -1,7 +1,8 @@
 # Every hour: when the latest release or the nightly build has changed, adds them to the apt and dnf repository at
 # https://packages.xtermium.com (the newest 3 of each package stay; repo/*.sh), signed with the repository key,
 # uploads it to the R2 bucket xtermium-packages, records what it published in repo/published and installs
-# from it on Debian, Ubuntu, Fedora and openSUSE. Needs the secrets REPO_GPG_KEY and REPO_GPG_PASSPHRASE
+# from it on Debian, Ubuntu, Fedora and openSUSE. The Flatpak repository beside them (under flatpak/ in the
+# bucket, repo/flatpak.sh) has its own jobs and its own record, repo/published-flatpak. Needs the secrets REPO_GPG_KEY and REPO_GPG_PASSPHRASE
 # (the key whose public half is repo/xtermium.asc), R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY (an R2 token
 # that may write to that bucket only), and the variable R2_ENDPOINT.
 name: repo
@@ -23,19 +24,26 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       changed: ${{ steps.plan.outputs.changed }}
+      flatpak: ${{ steps.plan.outputs.flatpak }}
     steps:
       - uses: actions/checkout@v5
       - id: plan
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          # Each repository has its own record of what it published, so the Flatpak's first run comes
+          # with nothing changed in the other one.
+          changed=false flatpak=false
           s=0; repo/fetch.sh versions dl || s=$?
-          if [ "$s" = 0 ] && cmp -s dl/versions repo/published; then echo changed=false >> "$GITHUB_OUTPUT"; exit 0; fi
-          [ "$s" = 0 ] && { repo/fetch.sh files dl || s=$?; }
-          if [ "$s" = 3 ]; then echo '::notice::GitHub is still publishing a build: next hour.'; echo changed=false >> "$GITHUB_OUTPUT"; exit 0; fi
-          [ "$s" = 0 ] || exit "$s"
-          echo changed=true >> "$GITHUB_OUTPUT"
-      - if: steps.plan.outputs.changed == 'true'
+          if [ "$s" = 0 ]; then
+            cmp -s dl/versions repo/published || changed=true
+            cmp -s dl/versions repo/published-flatpak || flatpak=true
+            if [ "$changed" = true ] || [ "$flatpak" = true ]; then repo/fetch.sh files dl || s=$?; fi
+          fi
+          if [ "$s" = 3 ]; then echo '::notice::GitHub is still publishing a build: next hour.'; changed=false flatpak=false; s=0; fi
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"; echo "flatpak=$flatpak" >> "$GITHUB_OUTPUT"
+          exit "$s"
+      - if: steps.plan.outputs.changed == 'true' || steps.plan.outputs.flatpak == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: dl
@@ -118,7 +126,9 @@ jobs:
           # someone updating meanwhile never gets an index whose packages aren't there. Every sync names its
           # Cache-Control: the deleting ones can upload too (seen 2026-12-18), and an upload without it drops it.
           pkgs=(--exclude '*' --include '*.deb' --include '*.rpm' --size-only --cache-control 'public, max-age=31536000, immutable')
-          idx=(--exclude '*.deb' --exclude '*.rpm' --cache-control 'no-cache')
+          # The Flatpak repository (flatpak/, the .flatpakrepo and .flatpakref files) is uploaded by its own job:
+          # these syncs know nothing of it, and --delete would remove it.
+          idx=(--exclude '*.deb' --exclude '*.rpm' --exclude 'flatpak/*' --exclude '*.flatpakrepo' --exclude '*.flatpakref' --cache-control 'no-cache')
           aws s3 sync site "$b" --only-show-errors "${pkgs[@]}"
           aws s3 sync site "$b" --only-show-errors "${idx[@]}"
           aws s3 sync site "$b" --only-show-errors --delete --size-only "${idx[@]}"
@@ -145,3 +155,85 @@ jobs:
           sparse-checkout: repo/try.sh
           sparse-checkout-cone-mode: false
       - run: sh repo/try.sh
+
+  # The Flatpak repository (repo/flatpak.sh): its own jobs, so a build that doesn't know the Flatpak yet, or a
+  # failure here, holds back neither the apt and dnf repositories nor the other way round.
+  flatpak:
+    needs: plan
+    if: needs.plan.outputs.flatpak == 'true'
+    runs-on: ubuntu-latest
+    container:
+      image: debian:stable
+      # flatpak-builder builds inside bubblewrap sandboxes, which a container only allows with this.
+      options: --privileged
+    outputs:
+      built: ${{ steps.build.outputs.built }}
+    steps:
+      - run: apt-get -qq update && apt-get -qq install -y flatpak flatpak-builder git patch ostree gnupg curl ca-certificates > /dev/null
+      - uses: actions/checkout@v5
+        with:
+          submodules: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: dl
+          path: dl
+      - id: build
+        env:
+          REPO_GPG_KEY: ${{ secrets.REPO_GPG_KEY }}
+          REPO_GPG_PASSPHRASE: ${{ secrets.REPO_GPG_PASSPHRASE }}
+        run: |
+          repo/gpg.sh && repo/flatpak.sh dl site
+          if [ -d site/flatpak ]; then echo built=true >> "$GITHUB_OUTPUT"; else echo built=false >> "$GITHUB_OUTPUT"; fi
+      - if: steps.build.outputs.built == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: flatpak
+          path: site
+          retention-days: 1
+          compression-level: 0
+
+  flatpak-publish:
+    needs: flatpak
+    runs-on: ubuntu-latest
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+      AWS_ENDPOINT_URL: ${{ vars.R2_ENDPOINT }}
+      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+    steps:
+      - uses: actions/checkout@v5
+      - if: needs.flatpak.outputs.built == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: flatpak
+          path: site
+      - if: needs.flatpak.outputs.built == 'true'
+        run: repo/flatpak-upload.sh site
+      - uses: actions/download-artifact@v8
+        with:
+          name: dl
+          path: dl
+      # A build skipped for not knowing the Flatpak is recorded too: it would be skipped again every hour.
+      - name: Record
+        run: |
+          cp dl/versions repo/published-flatpak
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add repo/published-flatpak
+          git diff --cached --quiet || { git commit -m "flatpak: xtermium $(sed -n 's/^release=//p' repo/published-flatpak), nightly $(sed -n 's/^nightly=//p' repo/published-flatpak)" && git pull -q --rebase && git push -q; }
+
+  try-flatpak:
+    needs: [flatpak, flatpak-publish]
+    if: needs.flatpak.outputs.built == 'true'
+    runs-on: ubuntu-latest
+    container:
+      image: debian:stable
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: repo/flatpak-try.sh
+          sparse-checkout-cone-mode: false
+      - run: sh repo/flatpak-try.sh
