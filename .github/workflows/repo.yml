@@ -26,7 +26,7 @@ jobs:
       changed: ${{ steps.plan.outputs.changed }}
       flatpak: ${{ steps.plan.outputs.flatpak }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - id: plan
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -57,7 +57,7 @@ jobs:
     container: debian:stable
     steps:
       - run: apt-get -qq update && apt-get -qq install -y apt-utils gnupg curl ca-certificates > /dev/null
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: dl
@@ -79,7 +79,7 @@ jobs:
     container: fedora:latest
     steps:
       - run: dnf -q install -y rpmrebuild rpm-build rpm-sign createrepo_c gnupg2
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: dl
@@ -105,7 +105,7 @@ jobs:
       AWS_REQUEST_CHECKSUM_CALCULATION: when_required
       AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: deb
@@ -150,7 +150,7 @@ jobs:
     runs-on: ubuntu-latest
     container: ${{ matrix.image }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: repo/try.sh
           sparse-checkout-cone-mode: false
@@ -170,7 +170,7 @@ jobs:
       built: ${{ steps.build.outputs.built }}
     steps:
       - run: apt-get -qq update && apt-get -qq install -y flatpak flatpak-builder git patch ostree gnupg curl ca-certificates > /dev/null
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           submodules: true
       - uses: actions/download-artifact@v8
@@ -206,7 +206,7 @@ jobs:
       AWS_REQUEST_CHECKSUM_CALCULATION: when_required
       AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - if: needs.flatpak.outputs.built == 'true'
         uses: actions/download-artifact@v8
         with:
@@ -235,7 +235,7 @@ jobs:
       image: debian:stable
       options: --privileged
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           sparse-checkout: repo/flatpak-try.sh
           sparse-checkout-cone-mode: false

@@ -24,7 +24,7 @@ jobs:
     steps:
       - run: pacman -Syu --noconfirm --needed git openssh jq
 
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Bump
         env:
