@@ -36,7 +36,7 @@ jobs:
       sha: ${{ steps.c.outputs.sha }}
       resubmit: ${{ steps.c.outputs.resubmit }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - id: c
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -72,7 +72,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       # The same version again, unchanged here: nothing to commit.
       - if: env.AGAIN != ''
         run: |
