@@ -1,4 +1,4 @@
-# Checks the three publishing secrets without publishing anything: run by hand after setting or
+# Checks the two publishing secrets without publishing anything: run by hand after setting or
 # changing one (Actions › check › Run workflow). Each step says what it found and fails if the
 # secret can't do its job.
 name: check
@@ -27,20 +27,6 @@ jobs:
           for p in xtermium-bin xtermium-nightly-bin; do
             curl -s "https://aur.archlinux.org/rpc/v5/info?arg[]=$p" | jq -r --arg p "$p" '"\($p): " + (if .resultcount == 0 then "not on the AUR yet" else "maintainer \(.results[0].Maintainer)" end)'
           done
-
-      # A classic token with public_repo, as wingetcreate needs.
-      - name: winget token
-        if: always()
-        env:
-          GH_TOKEN: ${{ secrets.WINGET_TOKEN }}
-        run: |
-          curl -sS -D headers -o user.json -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/user
-          head -1 headers
-          echo "account: $(jq -r .login user.json)"
-          scopes=$(grep -i '^x-oauth-scopes:' headers | tr -d '\r' || true)
-          echo "${scopes:-no scopes header: a fine-grained token, which wingetcreate can not use}"
-          echo "$scopes" | grep -Eq 'public_repo|[: ,]repo(,|$)'
-          echo "fork: $(curl -s -o /dev/null -w '%{http_code}' "https://api.github.com/repos/$(jq -r .login user.json)/winget-pkgs") (200: there, 404: wingetcreate makes it)"
 
       # Chocolatey has no call that tries a key without pushing: only its shape and the account's
       # page can be looked at.
