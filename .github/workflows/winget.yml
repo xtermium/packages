@@ -15,31 +15,52 @@ concurrency:
 
 permissions:
   contents: read
-  issues: write
 
 jobs:
+  # Apart from the job that writes issues: a token that may do that finds no pull requests of other repositories.
   check:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.c.outputs.version }}
+      state: ${{ steps.c.outputs.state }}
     steps:
-      - env:
+      - id: c
+        env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
         run: |
           rel=$(gh api repos/xtermium/xtermium/releases/latest)
           v=$(jq -r .tag_name <<<"$rel"); v=${v#v}
-          title="winget: $v is to be submitted"
-          asked=$(gh issue list --state open --search "winget in:title" --json number,title)
-          done_=
           if gh api "repos/microsoft/winget-pkgs/contents/manifests/x/Xtermium/Xtermium/$v" --silent 2>/dev/null; then
-            done_="$v is in winget-pkgs"
+            state="is in winget-pkgs"
           elif [ "$(gh pr list -R microsoft/winget-pkgs --state open --search "Xtermium.Xtermium $v in:title" --json number --jq length)" != 0 ]; then
-            done_="$v has an open pull request"
-          elif ! jq -e --arg n "xtermium_${v}_x64_en-US.msi" '.assets[] | select(.name == $n)' <<<"$rel" > /dev/null; then
-            echo "$v has no MSI yet"
-          elif ! jq -e --arg t "$title" '.[] | select(.title == $t)' <<<"$asked" > /dev/null; then
-            gh issue create --title "$title" --body "winget-pkgs has neither $v nor a pull request for it. On Windows, signed in with \`gh\`: \`python winget/submit.py\` (PUBLISHING.md)."
+            state="has an open pull request"
+          elif jq -e --arg n "xtermium_${v}_x64_en-US.msi" '.assets[] | select(.name == $n)' <<<"$rel" > /dev/null; then
+            state=due
+          else
+            state="has no MSI yet"
           fi
-          if [ -n "$done_" ]; then
-            echo "$done_"
-            jq -r '.[] | select(.title | test("^winget: .* is to be submitted$")) | .number' <<<"$asked" | while read -r n; do gh issue close "$n" --comment "$done_."; done
+          echo "$v: $state"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+
+  say:
+    needs: check
+    if: needs.check.outputs.state != 'has no MSI yet'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      V: ${{ needs.check.outputs.version }}
+      STATE: ${{ needs.check.outputs.state }}
+    steps:
+      - run: |
+          title="winget: $V is to be submitted"
+          asked=$(gh issue list --state open --search "winget in:title" --json number,title)
+          if [ "$STATE" != due ]; then
+            jq -r '.[] | select(.title | test("^winget: .* is to be submitted$")) | .number' <<<"$asked" \
+              | while read -r n; do gh issue close "$n" --comment "$V $STATE."; done
+          elif ! jq -e --arg t "$title" '.[] | select(.title == $t)' <<<"$asked" > /dev/null; then
+            gh issue create --title "$title" --body "winget-pkgs has neither $V nor a pull request for it. On Windows, signed in with \`gh\`: \`python winget/submit.py\` (PUBLISHING.md)."
           fi
